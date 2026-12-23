@@ -187,16 +187,18 @@ export interface Conversation {
   updated_at: string;
   contact?: Contact;
   /**
-   * AI auto-reply state for this thread (migration 029 + 033):
+   * AI auto-reply state for this thread (migration 029 + 033 + 071):
    *  - `ai_autoreply_disabled` — the bot is paused here (a human took
    *    over, or the model handed off). Sticky until re-enabled.
-   *  - `ai_reply_count` — how many times the bot has auto-replied,
-   *    checked against the account's per-conversation cap.
+   *  - `ai_reply_count` — how many times the bot has auto-replied in the
+   *    current 24-hour window, checked against the account's cap.
+   *  - `ai_reply_window_started_at` — when that window opened.
    *  - `ai_handoff_summary` — short internal note the bot wrote when it
    *    handed off, shown to whoever takes the thread over.
    */
   ai_autoreply_disabled?: boolean;
   ai_reply_count?: number;
+  ai_reply_window_started_at?: string | null;
   ai_handoff_summary?: string | null;
 }
 

@@ -247,6 +247,11 @@ BEGIN
     RAISE EXCEPTION 'normalize_storage_media_urls triggers are missing — migration 069 did not apply';
   END IF;
 
+  IF pg_get_functiondef('public.claim_ai_reply_slot(uuid,integer)'::regprocedure)
+     NOT LIKE '%ai_reply_window_started_at%' THEN
+    RAISE EXCEPTION 'claim_ai_reply_slot does not reset daily — migration 071 did not apply';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

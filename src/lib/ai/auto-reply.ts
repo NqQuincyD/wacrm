@@ -10,6 +10,7 @@ import {
   handoffCustomerMessage,
 } from './handoff'
 import type { AiConfig, ChatMessage } from './types'
+import { replyCapReached } from './reply-limit'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import {
@@ -45,7 +46,7 @@ interface DispatchArgs {
  *   - AI off / auto-reply disabled for the account
  *   - a human agent is assigned (they own the thread)
  *   - auto-reply was disabled for this conversation (prior handoff)
- *   - the per-conversation reply cap is reached
+ *   - the per-conversation reply cap for the last 24 hours is reached
  *   - there's nothing to reply to
  *
  * The 24h WhatsApp session window is inherently open here — we're
@@ -88,7 +89,9 @@ export async function dispatchInboundToAiReply(
 
     const { data: conv, error: convErr } = await db
       .from('conversations')
-      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
+      .select(
+        'assigned_agent_id, ai_autoreply_disabled, ai_reply_count, ai_reply_window_started_at',
+      )
       .eq('id', conversationId)
       .maybeSingle()
     if (convErr || !conv) return
@@ -107,7 +110,7 @@ export async function dispatchInboundToAiReply(
 
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
+    if (replyCapReached(conv, config.autoReplyMaxPerConversation)) return
 
     // Account-wide throttle on the shared BYO key. The per-conversation
     // cap bounds one thread; this bounds a burst across many threads (a

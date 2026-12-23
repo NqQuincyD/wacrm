@@ -243,9 +243,23 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
       assigned_agent_id: null,
       ai_autoreply_disabled: false,
       ai_reply_count: 3,
+      ai_reply_window_started_at: new Date().toISOString(),
     }
     await dispatchInboundToAiReply(ARGS)
     expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('replies again once the 24-hour window has passed', async () => {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 3,
+      ai_reply_window_started_at: new Date(
+        Date.now() - 25 * 60 * 60 * 1000,
+      ).toISOString(),
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
   })
 
   it('skips when there is nothing to reply to', async () => {
@@ -378,6 +392,7 @@ describe('dispatchInboundToAiReply — handoff', () => {
       assigned_agent_id: null,
       ai_autoreply_disabled: false,
       ai_reply_count: 3,
+      ai_reply_window_started_at: new Date().toISOString(),
     }
     h.buildConversationContext.mockResolvedValue([
       { role: 'user', content: 'talk to a human please' },
