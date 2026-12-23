@@ -2502,6 +2502,7 @@
     "daysAgo": "{count}일 전"
   },
   "Handoff": {
+    "customerMessage": "감사합니다! 담당 팀에 연결해 드리겠습니다. 최대한 빨리 이 채팅으로 답변드리겠습니다.",
     "summary": "🤖 AI 에이전트가 {count, plural, =0 {답변하지 않고} other {#회 답변 후}} 대화를 상담원에게 전달했습니다.",
     "lastMessage": " 고객의 마지막 메시지: “{message}”"
   },

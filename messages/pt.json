@@ -2502,6 +2502,7 @@
     "daysAgo": "{count, plural, =1 {há # dia} other {há # dias}}"
   },
   "Handoff": {
+    "customerMessage": "Obrigado! Vou passar você para a nossa equipe. Alguém responderá aqui o mais rápido possível.",
     "summary": "🤖 O agente de IA transferiu a conversa {count, plural, =0 {sem responder} =1 {após # resposta} other {após # respostas}}.",
     "lastMessage": " Última mensagem do cliente: “{message}”"
   },

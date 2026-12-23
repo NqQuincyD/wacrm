@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
     claim: true as boolean,
+    pauseWins: true as boolean,
     updatePayload: null as Record<string, unknown> | null,
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
     rpcCalls: [] as { name: string; args: unknown }[],
@@ -70,6 +71,13 @@ vi.mock('./admin-client', () => ({
           h.state.updates.push(record)
           const result = Promise.resolve({ error: null })
           const filter = Object.assign(result, {
+            eq: () => ({
+              select: () =>
+                Promise.resolve({
+                  data: h.state.pauseWins ? [{ id: 'conv-1' }] : [],
+                  error: null,
+                }),
+            }),
             is: (column: string) => {
               record.isNull.push(column)
               return result
@@ -120,6 +128,7 @@ beforeEach(() => {
   }
   h.state.autoResponders = []
   h.state.claim = true
+  h.state.pauseWins = true
   h.state.updatePayload = null
   h.state.updates = []
   h.state.rpcCalls = []
@@ -313,10 +322,16 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
 })
 
 describe('dispatchInboundToAiReply — handoff', () => {
-  it('disables auto-reply, writes a summary, and does not send on handoff', async () => {
+  it('disables auto-reply, writes a summary, and tells the customer on handoff', async () => {
     h.generateReply.mockResolvedValue({ text: '', handoff: true })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: expect.stringContaining('passing you to our team'),
+      }),
+    )
     expect(h.state.rpcCalls).toHaveLength(0)
     expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
     expect(h.state.updatePayload?.ai_handoff_summary).toContain(
@@ -346,5 +361,47 @@ describe('dispatchInboundToAiReply — handoff', () => {
     expect(pause?.isNull).toEqual([])
     expect(assign?.payload).toEqual({ assigned_agent_id: 'agent-7' })
     expect(assign?.isNull).toEqual(['assigned_agent_id'])
+  })
+
+  it('hands off a plain request for a person without calling the model', async () => {
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'Can i speak to a person' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+
+  it('honours a request for a person after the reply cap is reached', async () => {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 3,
+    }
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'talk to a human please' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays silent when another run or a human already paused the thread', async () => {
+    h.state.pauseWins = false
+    h.loadAiConfig.mockResolvedValue(aiConfig({ handoffAgentId: 'agent-7' }))
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.updatePayload).not.toHaveProperty('assigned_agent_id')
+  })
+
+  it('keeps the handoff when the customer message fails to send', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.engineSendText.mockRejectedValue(new Error('Meta API error'))
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()
+    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+    error.mockRestore()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildHandoffSummary } from './handoff'
+import { buildHandoffSummary, endsWithHumanRequest, isHumanRequest } from './handoff'
 
 describe('buildHandoffSummary', () => {
   it('notes the reply count and quotes the last customer message', () => {
@@ -62,5 +62,46 @@ describe('buildHandoffSummary', () => {
       replyCount: 0,
     })
     expect(summary).toBe('🤖 AI agent handed off without replying.')
+  })
+})
+
+describe('isHumanRequest', () => {
+  it.each([
+    'Can i speak to a person',
+    'I want to speak to a person',
+    'can I talk to someone?',
+    'Let me talk with your manager!',
+    'please connect me to a real human',
+    'put me through to an agent',
+    'I need a real person',
+    'agent please',
+    'Human',
+  ])('matches %j', (text) => {
+    expect(isHumanRequest(text)).toBe(true)
+  })
+
+  it.each([
+    'I want to book the fade',
+    'how much per person?',
+    "I don't want to speak to a person",
+    'I don’t need to talk to anyone, just the price',
+    'can I bring one more person',
+    'do you need a deposit',
+    'I will talk to my wife first',
+    'is there an agent in Harare',
+    'thanks',
+  ])('ignores %j', (text) => {
+    expect(isHumanRequest(text)).toBe(false)
+  })
+})
+
+describe('endsWithHumanRequest', () => {
+  it('ignores an old request once the thread has moved on', () => {
+    expect(
+      endsWithHumanRequest([
+        { role: 'user', content: 'speak to a person' },
+        { role: 'assistant', content: 'Passing you over.' },
+      ]),
+    ).toBe(false)
   })
 })

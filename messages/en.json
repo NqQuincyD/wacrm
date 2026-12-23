@@ -2502,6 +2502,7 @@
     "daysAgo": "{count, plural, =1 {# day ago} other {# days ago}}"
   },
   "Handoff": {
+    "customerMessage": "Thanks! I'm passing you to our team. Someone will reply here as soon as possible.",
     "summary": "🤖 AI agent handed off {count, plural, =0 {without replying} =1 {after # reply} other {after # replies}}.",
     "lastMessage": " Last customer message: “{message}”"
   },

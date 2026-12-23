@@ -4,7 +4,12 @@ import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
-import { buildHandoffSummary } from './handoff'
+import {
+  buildHandoffSummary,
+  endsWithHumanRequest,
+  handoffCustomerMessage,
+} from './handoff'
+import type { AiConfig, ChatMessage } from './types'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
 import {
@@ -89,12 +94,20 @@ export async function dispatchInboundToAiReply(
     if (convErr || !conv) return
     if (conv.assigned_agent_id) return // a human owns this thread
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
-    // Cheap early-out; the authoritative cap check is the atomic claim
-    // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
 
     const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
+
+    // A plain request for a person never depends on the model, and is
+    // honoured even once the bot has used up its replies.
+    if (endsWithHumanRequest(messages)) {
+      await handOffToHuman(db, args, config, messages, conv.ai_reply_count ?? 0)
+      return
+    }
+
+    // Cheap early-out; the authoritative cap check is the atomic claim
+    // below (this read can race a concurrent inbound).
+    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
 
     // Account-wide throttle on the shared BYO key. The per-conversation
     // cap bounds one thread; this bounds a burst across many threads (a
@@ -157,30 +170,8 @@ export async function dispatchInboundToAiReply(
     })
 
     if (handoff || !text) {
-      // The model can't (or shouldn't) answer — stop auto-replying on
-      // this thread and hand it to a human. We (a) pause the bot here
-      // (sticky until re-enabled), (b) route the conversation to the
-      // configured handoff agent — null leaves it in the shared queue —
-      // and (c) leave a short internal note so whoever picks it up has
-      // context. Assigning fires the `on_conversation_assigned` trigger,
-      // which notifies the agent.
-      const summary = buildHandoffSummary({
-        messages,
-        replyCount: conv.ai_reply_count ?? 0,
-      })
-      await db
-        .from('conversations')
-        .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
-        .eq('id', conversationId)
-      // Only set the assignee when a target is configured AND the thread
-      // isn't already owned — never stomp an existing human assignment.
-      if (config.handoffAgentId) {
-        await db
-          .from('conversations')
-          .update({ assigned_agent_id: config.handoffAgentId })
-          .eq('id', conversationId)
-          .is('assigned_agent_id', null)
-      }
+      // The model can't (or shouldn't) answer — a human takes over.
+      await handOffToHuman(db, args, config, messages, conv.ai_reply_count ?? 0)
       return
     }
 
@@ -224,6 +215,62 @@ export async function dispatchInboundToAiReply(
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
   }
+}
+
+/**
+ * Stop auto-replying on this thread, hand it to a human, and tell the
+ * customer. We (a) pause the bot (sticky until re-enabled) with a short
+ * internal note for whoever picks it up, (b) route the conversation to
+ * the configured handoff agent — null leaves it in the shared queue —
+ * which fires the `on_conversation_assigned` notification, and (c) send
+ * the customer a fixed acknowledgement so the chat doesn't just go quiet.
+ */
+async function handOffToHuman(
+  db: ReturnType<typeof supabaseAdmin>,
+  args: DispatchArgs,
+  config: AiConfig,
+  messages: ChatMessage[],
+  replyCount: number,
+): Promise<void> {
+  const { accountId, conversationId, contactId, configOwnerUserId } = args
+
+  // Only the run that actually flips the flag continues, so two quick
+  // messages can't send two acknowledgements, and a human who has just
+  // taken over isn't talked over.
+  const { data: paused, error } = await db
+    .from('conversations')
+    .update({
+      ai_autoreply_disabled: true,
+      ai_handoff_summary: buildHandoffSummary({ messages, replyCount }),
+    })
+    .eq('id', conversationId)
+    .eq('ai_autoreply_disabled', false)
+    .select('id')
+  if (error) {
+    console.error('[ai auto-reply] handoff update failed:', error)
+    return
+  }
+  if (!paused || paused.length === 0) return
+
+  // Only set the assignee when a target is configured AND the thread
+  // isn't already owned — never stomp an existing human assignment.
+  if (config.handoffAgentId) {
+    await db
+      .from('conversations')
+      .update({ assigned_agent_id: config.handoffAgentId })
+      .eq('id', conversationId)
+      .is('assigned_agent_id', null)
+  }
+
+  // Last, so a failed send can't undo the handoff itself.
+  await engineSendText({
+    accountId,
+    userId: configOwnerUserId,
+    conversationId,
+    contactId,
+    text: handoffCustomerMessage(),
+    aiGenerated: true,
+  })
 }
 
 async function hasNewerInbound(
